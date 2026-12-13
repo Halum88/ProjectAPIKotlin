@@ -2,6 +2,9 @@ package ge.bob.mapsapp
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,14 +14,16 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
-import ge.bob.mapsapp.R
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var mapView: MapView
     private var locationOverlay: MyLocationNewOverlay? = null
+    private var locationManager: LocationManager? = null
+    private var locationListener: LocationListener? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -26,9 +31,13 @@ class MainActivity : AppCompatActivity() {
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            enableLocationOverlay()
+            startLocationTracking()
         } else {
-            Toast.makeText(this, "Нужно разрешение на геолокацию для поиска позиции", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "Нужно разрешение на геолокацию для поиска позиции",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -59,7 +68,7 @@ class MainActivity : AppCompatActivity() {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (fineGranted || coarseGranted) {
-            enableLocationOverlay()
+            startLocationTracking()
         } else {
             permissionLauncher.launch(
                 arrayOf(
@@ -70,7 +79,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun startLocationTracking() {
+        enableLocationOverlay()
+        requestCurrentLocation()
+    }
+
     private fun enableLocationOverlay() {
+        if (locationOverlay != null) {
+            locationOverlay?.enableMyLocation()
+            return
+        }
+
         val provider = GpsMyLocationProvider(this).apply {
             addLocationSource("network")
         }
@@ -81,7 +100,7 @@ class MainActivity : AppCompatActivity() {
                 val myPoint: GeoPoint? = myLocation
                 if (myPoint != null) {
                     runOnUiThread {
-                        mapView.controller.animateTo(myPoint, 16.0, 1000L)
+                        moveToUserLocation(myPoint)
                     }
                 }
             }
@@ -91,14 +110,75 @@ class MainActivity : AppCompatActivity() {
         mapView.invalidate()
     }
 
+    private fun requestCurrentLocation() {
+        val hasFine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return
+
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        locationManager = manager
+
+        val providers = manager.getProviders(true)
+        var bestLocation: Location? = null
+        for (providerName in providers) {
+            try {
+                val loc = manager.getLastKnownLocation(providerName) ?: continue
+                if (bestLocation == null || loc.accuracy < bestLocation.accuracy) {
+                    bestLocation = loc
+                }
+            } catch (_: SecurityException) {
+            }
+        }
+        if (bestLocation != null) {
+            moveToUserLocation(GeoPoint(bestLocation.latitude, bestLocation.longitude))
+        }
+
+        val listener = LocationListener { location ->
+            moveToUserLocation(GeoPoint(location.latitude, location.longitude))
+        }
+        locationListener = listener
+
+        for (providerName in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            try {
+                if (manager.isProviderEnabled(providerName)) {
+                    manager.requestLocationUpdates(providerName, 1000L, 1f, listener)
+                }
+            } catch (_: SecurityException) {
+            }
+        }
+    }
+
+    private fun moveToUserLocation(point: GeoPoint) {
+        mapView.controller.animateTo(point, 16.0, 1000L)
+        mapView.overlays.removeAll { it is Marker }
+        val userMarker = Marker(mapView).apply {
+            position = point
+            title = "Текущее положение"
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+        }
+        mapView.overlays.add(userMarker)
+        mapView.invalidate()
+    }
+
     override fun onResume() {
         super.onResume()
         mapView.onResume()
         locationOverlay?.enableMyLocation()
+        if (locationListener == null) {
+            requestCurrentLocation()
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        locationListener?.let { locationManager?.removeUpdates(it) }
+        locationListener = null
         locationOverlay?.disableMyLocation()
         mapView.onPause()
     }
