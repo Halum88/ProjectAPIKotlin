@@ -8,8 +8,8 @@
 
     <application
         android:allowBackup="true"
-        android:label="OpenStreetMapApp"
-        android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+        android:label="PlacesApp"
+        android:theme="@style/Theme.ProjectAPI">
 
         <activity
             android:name=".MainActivity"
